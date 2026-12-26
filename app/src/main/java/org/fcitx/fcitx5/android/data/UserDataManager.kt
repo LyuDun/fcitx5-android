@@ -51,10 +51,18 @@ object UserDataManager {
         }
     }
 
-    private val sharedPrefsDir = File(appContext.applicationInfo.dataDir, "shared_prefs")
-    private val dataBasesDir = File(appContext.applicationInfo.dataDir, "databases")
-    private val externalDir = appContext.getExternalFilesDir(null)!!
-    private val recentlyUsedDir = appContext.filesDir.resolve(RecentlyUsed.DIR_NAME)
+    private val sharedPrefsDir by lazy {
+        File(appContext.applicationInfo.dataDir, "shared_prefs")
+    }
+    private val dataBasesDir by lazy {
+        File(appContext.applicationInfo.dataDir, "databases")
+    }
+    private val externalDir by lazy {
+        appContext.getExternalFilesDir(null)!!
+    }
+    private val recentlyUsedDir by lazy {
+        appContext.filesDir.resolve(RecentlyUsed.DIR_NAME)
+    }
 
     @OptIn(ExperimentalSerializationApi::class)
     fun export(dest: OutputStream, timestamp: Long = System.currentTimeMillis()) = runCatching {
@@ -90,6 +98,39 @@ object UserDataManager {
         }
     }
 
+    internal fun isCompatiblePackageName(sourcePackage: String, targetPackage: String): Boolean {
+        if (sourcePackage == targetPackage) return true
+        return sourcePackage.removeSuffix(".debug") == targetPackage.removeSuffix(".debug")
+    }
+
+    internal fun remapCrossPackageFiles(
+        sourcePackage: String,
+        targetPackage: String,
+        targetSharedPrefsDir: File = sharedPrefsDir,
+        targetExternalDir: File = externalDir
+    ) {
+        if (sourcePackage == targetPackage) return
+        val sourcePrefs = File(targetSharedPrefsDir, "${sourcePackage}_preferences.xml")
+        val targetPrefs = File(targetSharedPrefsDir, "${targetPackage}_preferences.xml")
+        if (sourcePrefs.exists()) {
+            sourcePrefs.copyTo(targetPrefs, overwrite = true)
+            sourcePrefs.delete()
+        }
+        val themeDir = File(targetExternalDir, "theme")
+        if (themeDir.isDirectory) {
+            val sourceSeg = "/$sourcePackage/"
+            val targetSeg = "/$targetPackage/"
+            themeDir.listFiles { f -> f.isFile && f.extension == "json" }?.forEach { jsonFile ->
+                runCatching {
+                    val content = jsonFile.readText()
+                    if (content.contains(sourceSeg)) {
+                        jsonFile.writeText(content.replace(sourceSeg, targetSeg))
+                    }
+                }
+            }
+        }
+    }
+
     fun import(src: InputStream): Result<Metadata> = runCatching {
         ZipInputStream(src).use { zipStream ->
             withTempDir { tempDir ->
@@ -100,13 +141,14 @@ object UserDataManager {
                 if (!metadataFile.exists())
                     errorRuntime(R.string.exception_user_data_metadata)
                 val metadata = json.decodeFromString<Metadata>(metadataFile.readText())
-                if (metadata.packageName != BuildConfig.APPLICATION_ID)
+                if (!isCompatiblePackageName(metadata.packageName, BuildConfig.APPLICATION_ID))
                     errorRuntime(R.string.exception_user_data_package_name_mismatch)
                 copyDir(File(importRoot, "shared_prefs"), sharedPrefsDir)
                 copyDir(File(importRoot, "databases"), dataBasesDir)
                 copyDir(File(importRoot, "external"), externalDir)
                 // keep importing recently_used for backwords compatibility
                 copyDir(File(importRoot, "recently_used"), recentlyUsedDir)
+                remapCrossPackageFiles(metadata.packageName, BuildConfig.APPLICATION_ID)
                 return@runCatching metadata
             }
         }

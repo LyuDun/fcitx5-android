@@ -25,6 +25,7 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.translation.TranslationDisplayMode
+import org.fcitx.fcitx5.android.data.translation.TranslationTriggerMode
 import org.fcitx.fcitx5.android.utils.borderlessRippleDrawable
 import org.fcitx.fcitx5.android.utils.circlePressHighlightDrawable
 import org.fcitx.fcitx5.android.utils.rippleDrawable
@@ -65,6 +66,7 @@ class TranslationBarUi(
         data object Sensitive : State
         data object Translating : State
         data class Translated(val source: String, val translated: String) : State
+        data class Replaced(val translated: String) : State
         data class Error(val message: String, val isAuthError: Boolean) : State
     }
 
@@ -166,9 +168,18 @@ class TranslationBarUi(
         })
     }
 
-    fun render(state: State, displayMode: TranslationDisplayMode, keepDisplayedTranslation: Boolean) {
+    fun render(
+        state: State,
+        displayMode: TranslationDisplayMode,
+        triggerMode: TranslationTriggerMode,
+        tapToReplace: Boolean,
+        keepDisplayedTranslation: Boolean
+    ) {
         cancelCopiedFeedback()
-        val textTappable = state is State.Unconfigured || state is State.Error
+        val textTappable = state is State.Unconfigured ||
+            state is State.Error ||
+            (state is State.Ready && triggerMode == TranslationTriggerMode.ManualOrSend) ||
+            (state is State.Translated && tapToReplace)
         textView.isClickable = textTappable
         textView.background = if (textTappable) textRipple else null
         when (state) {
@@ -190,8 +201,13 @@ class TranslationBarUi(
                 textView.alpha = 0.55f
                 textView.textSize = 12f
                 textView.setTextColor(theme.candidateCommentColor)
-                textView.text = ctx.getString(R.string.translation_bar_ready)
-                actionButton.visibility = View.GONE
+                textView.text = if (triggerMode == TranslationTriggerMode.ManualOrSend) {
+                    ctx.getString(R.string.translation_bar_ready_manual)
+                } else {
+                    ctx.getString(R.string.translation_bar_ready)
+                }
+                showActionIcon(R.drawable.ic_baseline_language_24, 0.45f, theme.altKeyTextColor)
+                actionButton.contentDescription = ctx.getString(R.string.translation_manual_trigger)
             }
             State.Sensitive -> {
                 stopLoadingPulse()
@@ -236,6 +252,18 @@ class TranslationBarUi(
                 }
                 showActionIcon(R.drawable.ic_baseline_content_copy_24, 0.55f, theme.altKeyTextColor)
                 actionButton.contentDescription = ctx.getString(R.string.translation_copy)
+            }
+            is State.Replaced -> {
+                stopLoadingPulse()
+                badgeView.alpha = 1f
+                textView.animate().cancel()
+                textView.alpha = 0.8f
+                textView.textSize = 12f
+                textView.setTextColor(theme.candidateCommentColor)
+                textView.text = ctx.getString(R.string.translation_bar_replaced, state.translated)
+                scrollView.scrollTo(0, 0)
+                showActionIcon(R.drawable.ic_baseline_check_24, 1f, theme.genericActiveBackgroundColor)
+                actionButton.contentDescription = ctx.getString(R.string.translation_tap_to_replace)
             }
             is State.Error -> {
                 stopLoadingPulse()

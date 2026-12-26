@@ -15,6 +15,9 @@ import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.data.translation.TranslationDisplayMode
 import org.fcitx.fcitx5.android.data.translation.TranslationPromptStyle
 import org.fcitx.fcitx5.android.data.translation.TranslationProvider
+import org.fcitx.fcitx5.android.data.translation.TranslationTriggerMode
+import org.fcitx.fcitx5.android.data.voice.VoiceDownloadMirror
+import org.fcitx.fcitx5.android.data.voice.WhisperLanguage
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesOrientation
@@ -39,6 +42,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val pid = int("pid", 0)
         val editorInfoInspector = bool("editor_info_inspector", false)
         val needNotifications = bool("need_notifications", true)
+        val activeVoiceModelId = string("active_voice_model_id", "")
     }
 
     inner class Advanced : ManagedPreferenceCategory(R.string.advanced, sharedPreferences) {
@@ -413,14 +417,25 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "translation_prompt_style",
             TranslationPromptStyle.Natural
         ) { enabled.getValue() }
+        val triggerMode = enumList(
+            R.string.translation_trigger_mode,
+            "translation_trigger_mode",
+            TranslationTriggerMode.SmartPunctuation
+        ) { enabled.getValue() }
+        val tapToReplace = switch(
+            R.string.translation_tap_to_replace,
+            "translation_tap_to_replace",
+            false,
+            R.string.translation_tap_to_replace_summary
+        ) { enabled.getValue() }
         val debounceMs = int(
             R.string.translation_debounce_delay,
             "translation_debounce_ms",
-            650,
-            200,
-            2000,
+            1000,
+            300,
+            3000,
             "ms",
-            50
+            100
         ) { enabled.getValue() }
 
         fun toClientConfig() = org.fcitx.fcitx5.android.data.translation.TranslationClient.Config(
@@ -429,6 +444,26 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             model = model.getValue(),
             promptStyle = promptStyle.getValue()
         )
+    }
+
+    inner class Voice :
+        ManagedPreferenceCategory(R.string.voice_input, sharedPreferences) {
+        val enabled = switch(
+            R.string.voice_enable_builtin,
+            "voice_builtin_enable",
+            true,
+            R.string.voice_enable_builtin_summary
+        )
+        val downloadMirror = enumList(
+            R.string.voice_download_mirror,
+            "voice_download_mirror",
+            VoiceDownloadMirror.HfMirror
+        ) { enabled.getValue() }
+        val whisperLanguage = enumList(
+            R.string.voice_whisper_language,
+            "voice_whisper_language",
+            WhisperLanguage.Auto
+        ) { enabled.getValue() }
     }
 
     private val providers = mutableListOf<ManagedPreferenceProvider>()
@@ -450,6 +485,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     val candidates = Candidates().register()
     val clipboard = Clipboard().register()
     val translation = Translation().register()
+    val voice = Voice().register()
     val symbols = Symbols().register()
     val advanced = Advanced().register()
 

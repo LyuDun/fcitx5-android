@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android.input.bar
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.util.Size
@@ -19,13 +21,17 @@ import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
@@ -35,6 +41,10 @@ import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.data.voice.AudioRecorder
+import org.fcitx.fcitx5.android.data.voice.LocalSpeechRecognizer
+import org.fcitx.fcitx5.android.data.voice.VoiceModelManager
+import org.fcitx.fcitx5.android.data.voice.VoiceModelSpec
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToAttachWindow
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToDetachWindow
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.Hidden
@@ -64,18 +74,23 @@ import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
+import org.fcitx.fcitx5.android.input.voice.VoiceBarUi
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.VoiceSettingsFragment
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
+import org.fcitx.fcitx5.android.utils.toast
 import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.must
 import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
 import splitties.views.backgroundColor
 import splitties.views.dsl.core.add
+import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
+import java.io.File
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -105,14 +120,28 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
     private val showVoiceInputButton by prefs.keyboard.showVoiceInputButton
     private val preferredVoiceInput by prefs.keyboard.preferredVoiceInput
+    private val builtinVoiceEnabledPref = prefs.voice.enabled
 
     private var clipboardTimeoutJob: Job? = null
 
     private var isClipboardFresh: Boolean = false
     private var isInlineSuggestionPresent: Boolean = false
     private var isCapabilityFlagsPassword: Boolean = false
+    private var isFieldPassword: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
     private var isToolbarManuallyToggled: Boolean = false
+
+    private var audioRecorder: AudioRecorder? = null
+    private var voiceUiUpdateJob: Job? = null
+    private var voiceRecognizeJob: Job? = null
+    private var activeVoiceModel: Pair<VoiceModelSpec, File>? = null
+
+    @Keep
+    private val onBuiltinVoiceEnabledChanged = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
+        service.lifecycleScope.launch {
+            refreshVoiceButtonState()
+        }
+    }
 
     private enum class NumberRowState { Auto, ForceShow, ForceHide }
 
@@ -261,6 +290,24 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         InputMethodUtil.switchInputMethod(service, id, subtype)
     }
 
+    private val builtinVoiceCallback = View.OnClickListener {
+        startBuiltinVoiceInput()
+    }
+
+    private val voiceBarUi by lazy {
+        VoiceBarUi(context, theme).apply {
+            cancelButton.setOnClickListener { cancelVoiceInput() }
+            confirmButton.setOnClickListener { finishAndTranscribeVoiceInput() }
+            statusLabel.setOnClickListener {
+                cancelVoiceInput()
+                AppUtil.launchMainToVoice(context)
+            }
+            root.setOnClickListener {
+                // Swallow taps so underlying IdleUi views are not hit
+            }
+        }
+    }
+
     private val idleUi: IdleUi by lazy {
         IdleUi(context, theme, popup, commonKeyActionListener).apply {
             menuButton.setOnClickListener {
@@ -397,24 +444,32 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private fun switchUiByState(state: KawaiiBarStateMachine.State) {
         val index = state.ordinal
-        if (view.displayedChild == index) return
-        val new = view.getChildAt(index)
+        if (barAnimator.displayedChild == index) return
+        val new = barAnimator.getChildAt(index)
         if (new != titleUi.root) {
             titleUi.setReturnButtonOnClickListener { }
             titleUi.setTitle("")
             titleUi.removeExtension()
         }
-        view.displayedChild = index
+        barAnimator.displayedChild = index
     }
 
-    override val view by lazy {
+    private val barAnimator by lazy {
         ViewAnimator(context).apply {
-            backgroundColor =
-                if (ThemeManager.prefs.keyBorder.getValue()) Color.TRANSPARENT
-                else theme.barColor
+            backgroundColor = Color.TRANSPARENT
             add(idleUi.root, lParams(matchParent, matchParent))
             add(candidateUi.root, lParams(matchParent, matchParent))
             add(titleUi.root, lParams(matchParent, matchParent))
+        }
+    }
+
+    override val view by lazy {
+        context.frameLayout {
+            backgroundColor =
+                if (ThemeManager.prefs.keyBorder.getValue()) Color.TRANSPARENT
+                else theme.barColor
+            add(barAnimator, lParams(matchParent, matchParent))
+            add(voiceBarUi.root, lParams(matchParent, matchParent))
         }
     }
 
@@ -429,26 +484,156 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.addOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
+        builtinVoiceEnabledPref.registerOnChangeListener(onBuiltinVoiceEnabledChanged)
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+        cancelVoiceInput()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             idleUi.privateMode(info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
         }
-        isCapabilityFlagsPassword = toolbarNumRowOnPassword && capFlags.has(CapabilityFlag.Password)
+        isFieldPassword = capFlags.has(CapabilityFlag.Password)
+        isCapabilityFlagsPassword = toolbarNumRowOnPassword && isFieldPassword
         isInlineSuggestionPresent = false
         numberRowState = NumberRowState.Auto
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             idleUi.inlineSuggestionsBar.clear()
         }
-        voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
-        val shouldShowVoiceInput =
-            showVoiceInputButton && voiceInputSubtype != null && !capFlags.has(CapabilityFlag.Password)
-        idleUi.setHideKeyboardIsVoiceInput(
-            shouldShowVoiceInput,
-            if (shouldShowVoiceInput) switchToVoiceInputCallback else hideKeyboardCallback
-        )
+        refreshVoiceButtonState()
         evalIdleUiState()
+    }
+
+    fun dispose() {
+        cancelVoiceInput()
+        builtinVoiceEnabledPref.unregisterOnChangeListener(onBuiltinVoiceEnabledChanged)
+    }
+
+    private fun refreshVoiceButtonState() {
+        val useBuiltin = !FcitxApplication.getInstance().isDirectBootMode &&
+            builtinVoiceEnabledPref.getValue() &&
+            !isFieldPassword
+        if (useBuiltin) {
+            idleUi.setHideKeyboardIsVoiceInput(true, builtinVoiceCallback)
+            return
+        }
+        voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
+        val shouldShowExternalVoice =
+            showVoiceInputButton && voiceInputSubtype != null && !isFieldPassword
+        idleUi.setHideKeyboardIsVoiceInput(
+            shouldShowExternalVoice,
+            if (shouldShowExternalVoice) switchToVoiceInputCallback else hideKeyboardCallback
+        )
+    }
+
+    private fun startBuiltinVoiceInput() {
+        if (FcitxApplication.getInstance().isDirectBootMode) return
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            VoiceSettingsFragment.requestPermissionOnOpen = true
+            context.toast(R.string.voice_permission_needed)
+            AppUtil.launchMainToVoice(context)
+            return
+        }
+        val active = VoiceModelManager.getActiveModel(context)
+        if (active == null) {
+            context.toast(R.string.voice_no_model_downloaded)
+            AppUtil.launchMainToVoice(context)
+            return
+        }
+        cancelVoiceInput()
+        activeVoiceModel = active
+        val recorder = AudioRecorder()
+        audioRecorder = recorder
+        val started = recorder.start(
+            scope = service.lifecycleScope,
+            onMaxDurationReached = { finishAndTranscribeVoiceInput() },
+            onError = {
+                service.lifecycleScope.launch {
+                    cancelVoiceInput()
+                    context.toast(R.string.voice_mic_error)
+                }
+            }
+        )
+        if (!started) {
+            audioRecorder = null
+            activeVoiceModel = null
+            context.toast(R.string.voice_mic_error)
+            return
+        }
+        barAnimator.visibility = View.INVISIBLE
+        voiceBarUi.showListening(context.getString(active.first.titleRes))
+        voiceUiUpdateJob = service.lifecycleScope.launch {
+            launch {
+                recorder.elapsedMs.collect { ms ->
+                    voiceBarUi.updateElapsed(ms)
+                }
+            }
+            launch {
+                recorder.amplitude.collect { amp ->
+                    voiceBarUi.updateAmplitude(amp)
+                }
+            }
+        }
+    }
+
+    private fun finishAndTranscribeVoiceInput() {
+        val recorder = audioRecorder ?: return
+        val modelPair = activeVoiceModel ?: VoiceModelManager.getActiveModel(context) ?: run {
+            cancelVoiceInput()
+            return
+        }
+        audioRecorder = null
+        voiceUiUpdateJob?.cancel()
+        voiceUiUpdateJob = null
+        voiceBarUi.showTranscribing()
+
+        voiceRecognizeJob?.cancel()
+        voiceRecognizeJob = service.lifecycleScope.launch {
+            try {
+                val samples = recorder.stopAndCollect()
+                if (!LocalSpeechRecognizer.hasAudibleSpeech(samples)) {
+                    context.toast(R.string.voice_no_speech_detected)
+                    return@launch
+                }
+                val whisperLang = prefs.voice.whisperLanguage.getValue()
+                val transcript = withContext(Dispatchers.Default) {
+                    LocalSpeechRecognizer.transcribe(
+                        spec = modelPair.first,
+                        modelDir = modelPair.second,
+                        samples = samples,
+                        whisperLanguage = whisperLang
+                    )
+                }
+                if (transcript.isNotEmpty()) {
+                    service.commitText(transcript)
+                } else {
+                    context.toast(R.string.voice_no_speech_detected)
+                }
+            } catch (t: Throwable) {
+                context.toast(context.getString(R.string.voice_recognize_failed, t.message ?: ""))
+            } finally {
+                hideVoiceBarOverlay()
+            }
+        }
+    }
+
+    private fun cancelVoiceInput() {
+        voiceRecognizeJob?.cancel()
+        voiceRecognizeJob = null
+        voiceUiUpdateJob?.cancel()
+        voiceUiUpdateJob = null
+        audioRecorder?.cancel()
+        audioRecorder = null
+        activeVoiceModel = null
+        hideVoiceBarOverlay()
+    }
+
+    private fun hideVoiceBarOverlay() {
+        voiceBarUi.hide()
+        barAnimator.visibility = View.VISIBLE
     }
 
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {

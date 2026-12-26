@@ -110,6 +110,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     SettingsRoute.Translation
                 )
                 addDestinationPreference(
+                    R.string.voice_input,
+                    R.drawable.ic_baseline_keyboard_voice_24,
+                    SettingsRoute.Voice
+                )
+                addDestinationPreference(
                     R.string.emoji_and_symbols,
                     R.drawable.ic_baseline_emoji_symbols_24,
                     SettingsRoute.Symbol

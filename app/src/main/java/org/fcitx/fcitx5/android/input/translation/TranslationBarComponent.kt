@@ -15,12 +15,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.translation.TranslationClient
 import org.fcitx.fcitx5.android.data.translation.TranslationTextExtractor
+import org.fcitx.fcitx5.android.data.translation.TranslationTriggerMode
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.dependency.UniqueViewComponent
 import org.fcitx.fcitx5.android.input.dependency.context
@@ -28,8 +30,10 @@ import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.clipboardManager
+import org.fcitx.fcitx5.android.utils.toast
 import org.mechdancer.dependency.DynamicScope
 import splitties.bitflags.hasFlag
+import kotlin.math.max
 import kotlin.math.min
 
 class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, View>(),
@@ -67,7 +71,9 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
     private var hasTypedInCurrentField: Boolean = false
 
     private var pendingJob: Job? = null
+    private var transientResetJob: Job? = null
     private var pendingDebouncingSource: String? = null
+    private var pendingManualSource: String? = null
     private var activeRequestSource: String? = null
 
     @Keep
@@ -75,7 +81,9 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
         service.lifecycleScope.launch {
             when (key) {
                 prefs.enabled.key -> applyVisibilityAndState()
-                prefs.displayMode.key -> renderCurrent()
+                prefs.displayMode.key,
+                prefs.triggerMode.key,
+                prefs.tapToReplace.key -> renderCurrent()
                 prefs.apiKey.key,
                 prefs.baseUrl.key,
                 prefs.model.key,
@@ -105,6 +113,7 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
         if (fieldChanged || isSensitiveInput) {
             cancelPendingWork()
             lastSuccess = null
+            pendingManualSource = null
             hasTypedInCurrentField = false
         }
         applyVisibilityAndState()
@@ -122,43 +131,72 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
         val candidate = TranslationTextExtractor.extractActiveChineseSegment(beforeCursor)
             ?: TranslationTextExtractor.extractActiveChineseSegment(text)
             ?: return
+        pendingManualSource = candidate
+        val triggerMode = prefs.triggerMode.getValue()
+        if (!TranslationTextExtractor.shouldAutoTrigger(candidate, triggerMode)) {
+            cancelPendingWork()
+            if (currentState is TranslationBarUi.State.Replaced) {
+                refreshIdleOrConfigState()
+            }
+            return
+        }
         scheduleTranslation(candidate, config, immediate = false)
     }
 
     override fun onEditorTextEdited() {
         if (!prefs.enabled.getValue() || isSensitiveInput || !hasTypedInCurrentField) return
+        if (currentState is TranslationBarUi.State.Replaced) return
         val config = prefs.toClientConfig()
         if (!config.isConfigured) return
+        val triggerMode = prefs.triggerMode.getValue()
+        if (triggerMode == TranslationTriggerMode.ManualOrSend) return
         cancelPendingWork()
         pendingJob = service.lifecycleScope.launch {
             delay(prefs.debounceMs.getValue().toLong())
             val beforeCursor = readTextBeforeCursor() ?: return@launch
             val candidate = TranslationTextExtractor.extractActiveChineseSegment(beforeCursor)
                 ?: return@launch
+            pendingManualSource = candidate
+            if (!TranslationTextExtractor.shouldAutoTrigger(candidate, triggerMode)) {
+                return@launch
+            }
             scheduleTranslation(candidate, config, immediate = true)
         }
     }
 
     override fun onReturnPressed() {
         if (!prefs.enabled.getValue() || isSensitiveInput) return
-        val source = pendingDebouncingSource ?: return
         val config = prefs.toClientConfig()
         if (!config.isConfigured) return
+        val source = pendingDebouncingSource
+            ?: pendingManualSource
+            ?: TranslationTextExtractor.extractActiveChineseSegment(readTextBeforeCursor())
+            ?: return
+        if (source == lastSuccess?.source && currentState is TranslationBarUi.State.Translated) {
+            return
+        }
         scheduleTranslation(source, config, immediate = true)
     }
 
     fun dispose() {
         prefs.unregisterOnChangeListener(onPrefsChanged)
         cancelPendingWork()
+        transientResetJob?.cancel()
+        transientResetJob = null
         ui.dispose()
     }
 
     private fun handlePrimaryTap() {
-        when (currentState) {
+        when (val state = currentState) {
             TranslationBarUi.State.Unconfigured -> AppUtil.launchMainToTranslation(context)
+            TranslationBarUi.State.Ready -> triggerManualTranslation()
+            is TranslationBarUi.State.Translated -> {
+                if (prefs.tapToReplace.getValue()) {
+                    replaceChineseWithTranslation(state)
+                }
+            }
             is TranslationBarUi.State.Error -> {
-                val err = currentState as TranslationBarUi.State.Error
-                if (err.isAuthError) {
+                if (state.isAuthError) {
                     AppUtil.launchMainToTranslation(context)
                 } else {
                     retryLastOrCurrent()
@@ -171,6 +209,7 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
     private fun handleActionTap() {
         when (val state = currentState) {
             TranslationBarUi.State.Unconfigured -> AppUtil.launchMainToTranslation(context)
+            TranslationBarUi.State.Ready -> triggerManualTranslation()
             is TranslationBarUi.State.Translated -> copyTranslation(state.translated)
             is TranslationBarUi.State.Error -> {
                 if (state.isAuthError) {
@@ -183,6 +222,52 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
                 lastSuccess?.let { copyTranslation(it.translated) }
             }
             else -> {}
+        }
+    }
+
+    private fun triggerManualTranslation() {
+        val config = prefs.toClientConfig()
+        if (!config.isConfigured) {
+            transitionTo(TranslationBarUi.State.Unconfigured)
+            return
+        }
+        val target = TranslationTextExtractor.extractActiveChineseSegment(readTextBeforeCursor())
+            ?: pendingManualSource
+            ?: pendingDebouncingSource
+            ?: return
+        scheduleTranslation(target, config, immediate = true)
+    }
+
+    private fun replaceChineseWithTranslation(state: TranslationBarUi.State.Translated) {
+        val ic = service.currentInputConnection ?: run {
+            copyTranslation(state.translated)
+            return
+        }
+        val lookbackLen = max(180, state.source.length + 32)
+        val beforeCursor = readTextBeforeCursor(lookbackLen)
+        val deleteCount = TranslationTextExtractor.computeReplaceDeleteCount(beforeCursor, state.source)
+        if (deleteCount <= 0) {
+            copyTranslation(state.translated)
+            context.toast(R.string.translation_replace_not_matched)
+            return
+        }
+        ic.beginBatchEdit()
+        try {
+            ic.deleteSurroundingText(deleteCount, 0)
+            ic.commitText(state.translated, 1)
+        } finally {
+            ic.endBatchEdit()
+        }
+        cancelPendingWork()
+        lastSuccess = null
+        pendingManualSource = null
+        transitionTo(TranslationBarUi.State.Replaced(state.translated))
+        transientResetJob?.cancel()
+        transientResetJob = service.lifecycleScope.launch {
+            delay(1300L)
+            if (currentState is TranslationBarUi.State.Replaced) {
+                refreshIdleOrConfigState()
+            }
         }
     }
 
@@ -230,8 +315,8 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
         pendingJob = service.lifecycleScope.launch {
             if (!immediate) {
                 val configuredDelay = prefs.debounceMs.getValue().toLong()
-                val delayMs = if (TranslationTextExtractor.isSentenceTerminated(initialSegment)) {
-                    min(configuredDelay, 180L)
+                val delayMs = if (TranslationTextExtractor.isStrongSentenceTerminated(initialSegment)) {
+                    min(configuredDelay, 240L)
                 } else {
                     configuredDelay
                 }
@@ -271,9 +356,9 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
         }
     }
 
-    private fun readTextBeforeCursor(): String? {
+    private fun readTextBeforeCursor(maxChars: Int = 180): String? {
         return runCatching {
-            service.currentInputConnection?.getTextBeforeCursor(180, 0)?.toString()
+            service.currentInputConnection?.getTextBeforeCursor(maxChars, 0)?.toString()
         }.getOrNull()
     }
 
@@ -299,15 +384,27 @@ class TranslationBarComponent : UniqueViewComponent<TranslationBarComponent, Vie
     }
 
     private fun transitionTo(state: TranslationBarUi.State) {
+        if (state !is TranslationBarUi.State.Replaced) {
+            transientResetJob?.cancel()
+            transientResetJob = null
+        }
         val keepDisplayedTranslation = currentState is TranslationBarUi.State.Translated
         currentState = state
-        ui.render(currentState, prefs.displayMode.getValue(), keepDisplayedTranslation)
+        ui.render(
+            currentState,
+            prefs.displayMode.getValue(),
+            prefs.triggerMode.getValue(),
+            prefs.tapToReplace.getValue(),
+            keepDisplayedTranslation
+        )
     }
 
     private fun renderCurrent() {
         ui.render(
             currentState,
             prefs.displayMode.getValue(),
+            prefs.triggerMode.getValue(),
+            prefs.tapToReplace.getValue(),
             currentState is TranslationBarUi.State.Translated
         )
     }

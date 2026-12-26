@@ -37,8 +37,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Download sherpa-onnx static-link AAR
+        run: |
+          mkdir -p app/libs
+          curl -fSL -o app/libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"
+
       - name: Run translation unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "org.fcitx.fcitx5.android.TranslationTest" --tests "org.fcitx.fcitx5.android.StringEscapeTest"
+        run: ./gradlew :app:testDebugUnitTest --tests "org.fcitx.fcitx5.android.TranslationTest" --tests "org.fcitx.fcitx5.android.VoiceCatalogTest" --tests "org.fcitx.fcitx5.android.StringEscapeTest"
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug

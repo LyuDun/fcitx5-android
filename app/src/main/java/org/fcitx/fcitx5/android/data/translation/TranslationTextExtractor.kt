@@ -8,6 +8,8 @@ object TranslationTextExtractor {
 
     private const val MAX_LOOKBACK_CHARS = 180
     private const val MAX_SEGMENT_CHARS = 120
+    const val MIN_SMART_CHINESE_CHARS = 4
+    const val MIN_REALTIME_CHINESE_CHARS = 2
 
     private val sentenceTerminators = charArrayOf('。', '！', '？', '!', '?', '；', ';')
 
@@ -22,12 +24,66 @@ object TranslationTextExtractor {
         return false
     }
 
+    fun countChineseChars(text: CharSequence?): Int {
+        if (text.isNullOrEmpty()) return 0
+        var count = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = Character.codePointAt(text, i)
+            if (isHanCodePoint(cp)) count++
+            i += Character.charCount(cp)
+        }
+        return count
+    }
+
+    fun isStrongSentenceTerminated(text: CharSequence?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val last = text.trimEnd().lastOrNull() ?: return false
+        return last in sentenceTerminators
+    }
+
     fun isSentenceTerminated(text: CharSequence?): Boolean {
         if (text.isNullOrBlank()) return false
         val trimmed = text.trimEnd()
         if (trimmed.isEmpty()) return false
         val last = trimmed.last()
         return last in sentenceTerminators || last == '，' || last == ','
+    }
+
+    fun shouldAutoTrigger(segment: String, mode: TranslationTriggerMode): Boolean {
+        val hanCount = countChineseChars(segment)
+        if (hanCount <= 0) return false
+        return when (mode) {
+            TranslationTriggerMode.ManualOrSend -> false
+            TranslationTriggerMode.SmartPunctuation ->
+                (isStrongSentenceTerminated(segment) && hanCount >= MIN_REALTIME_CHINESE_CHARS) ||
+                    hanCount >= MIN_SMART_CHINESE_CHARS
+            TranslationTriggerMode.RealtimeDebounce ->
+                isStrongSentenceTerminated(segment) || hanCount >= MIN_REALTIME_CHINESE_CHARS
+        }
+    }
+
+    /**
+     * Returns how many UTF-16 characters directly before the cursor belong to [source]
+     * (including any trailing horizontal spaces), or 0 if [textBeforeCursor] does not end with [source].
+     */
+    fun computeReplaceDeleteCount(textBeforeCursor: CharSequence?, source: String): Int {
+        if (textBeforeCursor.isNullOrEmpty() || source.isEmpty()) return 0
+        var trimmedEndLen = textBeforeCursor.length
+        while (trimmedEndLen > 0) {
+            val ch = textBeforeCursor[trimmedEndLen - 1]
+            if (ch == ' ' || ch == '\t' || ch == '\u3000') {
+                trimmedEndLen--
+            } else {
+                break
+            }
+        }
+        if (trimmedEndLen < source.length) return 0
+        val startIdx = trimmedEndLen - source.length
+        if (textBeforeCursor.subSequence(startIdx, trimmedEndLen).toString() != source) {
+            return 0
+        }
+        return textBeforeCursor.length - startIdx
     }
 
     fun extractActiveChineseSegment(textBeforeCursor: CharSequence?): String? {

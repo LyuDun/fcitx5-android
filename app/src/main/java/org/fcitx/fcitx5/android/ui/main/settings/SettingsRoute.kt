@@ -31,6 +31,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.ClipboardSettingsFragm
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.TranslationSettingsFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.VoiceSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
@@ -80,6 +81,9 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data object Translation : SettingsRoute()
+
+    @Serializable
+    data object Voice : SettingsRoute()
 
     @Serializable
     data object Symbol : SettingsRoute()
@@ -222,6 +226,9 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<TranslationSettingsFragment, Translation> {
                 label = ctx.getString(R.string.bilingual_translation)
+            }
+            fragment<VoiceSettingsFragment, Voice> {
+                label = ctx.getString(R.string.voice_input)
             }
             fragment<SymbolSettingsFragment, Symbol> {
                 label = ctx.getString(R.string.emoji_and_symbols)

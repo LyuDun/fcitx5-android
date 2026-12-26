@@ -52,6 +52,14 @@ enum class TranslationDisplayMode(
     Bilingual(R.string.translation_display_bilingual)
 }
 
+enum class TranslationTriggerMode(
+    @StringRes override val stringRes: Int
+) : ManagedPreferenceEnum {
+    SmartPunctuation(R.string.translation_trigger_smart_punctuation),
+    ManualOrSend(R.string.translation_trigger_manual_or_send),
+    RealtimeDebounce(R.string.translation_trigger_realtime)
+}
+
 enum class TranslationPromptStyle(
     @StringRes override val stringRes: Int,
     val systemPrompt: String

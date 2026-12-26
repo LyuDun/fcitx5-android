@@ -37,7 +37,23 @@ object TranslationClient {
         val promptStyle: TranslationPromptStyle
     ) {
         val isConfigured: Boolean
-            get() = apiKey.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank()
+            get() = baseUrl.isNotBlank() && model.isNotBlank() &&
+                (apiKey.isNotBlank() || isLocalEndpoint(baseUrl))
+    }
+
+    fun isLocalEndpoint(rawBaseUrl: String): Boolean {
+        val trimmed = rawBaseUrl.trim()
+        if (trimmed.isEmpty()) return false
+        val normalized = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+        val host = runCatching { URI(normalized).host?.lowercase() }.getOrNull() ?: return false
+        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]" || host == "10.0.2.2"
     }
 
     sealed interface Result {
@@ -201,7 +217,9 @@ object TranslationClient {
                 readTimeout = READ_TIMEOUT_MS
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                if (apiKey.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
                 setRequestProperty("Accept", "application/json")
             }
             connection = conn

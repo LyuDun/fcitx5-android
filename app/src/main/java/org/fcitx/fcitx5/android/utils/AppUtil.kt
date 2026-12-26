@@ -45,6 +45,9 @@ object AppUtil {
     fun launchMainToTranslation(context: Context) =
         launchMainToDest(context, SettingsRoute.Translation)
 
+    fun launchMainToVoice(context: Context) =
+        launchMainToDest(context, SettingsRoute.Voice)
+
     fun launchMainToInputMethodConfig(context: Context, uniqueName: String, displayName: String) =
         launchMainToDest(context, SettingsRoute.InputMethodConfig(displayName, uniqueName))
 
