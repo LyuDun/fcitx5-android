@@ -90,4 +90,16 @@ class InputBroadcaster : UniqueComponent<InputBroadcaster>(), Dependent, InputBr
         receivers.forEach { it.onReturnKeyDrawableUpdate(resourceId) }
     }
 
+    override fun onTextCommitted(text: String) {
+        receivers.forEach { it.onTextCommitted(text) }
+    }
+
+    override fun onEditorTextEdited() {
+        receivers.forEach { it.onEditorTextEdited() }
+    }
+
+    override fun onReturnPressed() {
+        receivers.forEach { it.onReturnPressed() }
+    }
+
 }

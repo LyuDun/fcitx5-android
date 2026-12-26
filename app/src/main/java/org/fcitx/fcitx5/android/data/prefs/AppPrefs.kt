@@ -12,6 +12,9 @@ import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
+import org.fcitx.fcitx5.android.data.translation.TranslationDisplayMode
+import org.fcitx.fcitx5.android.data.translation.TranslationPromptStyle
+import org.fcitx.fcitx5.android.data.translation.TranslationProvider
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesOrientation
@@ -371,6 +374,63 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         )
     }
 
+    inner class Translation :
+        ManagedPreferenceCategory(R.string.bilingual_translation, sharedPreferences) {
+        val enabled = switch(
+            R.string.translation_enable,
+            "translation_enable",
+            true,
+            R.string.translation_enable_summary
+        )
+        val provider = enumList(
+            R.string.translation_provider,
+            "translation_provider",
+            TranslationProvider.DeepSeek
+        ) { enabled.getValue() }
+        val apiKey = string(
+            R.string.translation_api_key,
+            "translation_api_key",
+            "",
+            maskSecret = true
+        ) { enabled.getValue() }
+        val baseUrl = string(
+            R.string.translation_base_url,
+            "translation_base_url",
+            TranslationProvider.DeepSeek.defaultBaseUrl
+        ) { enabled.getValue() }
+        val model = string(
+            R.string.translation_model,
+            "translation_model",
+            TranslationProvider.DeepSeek.defaultModel
+        ) { enabled.getValue() }
+        val displayMode = enumList(
+            R.string.translation_display_mode,
+            "translation_display_mode",
+            TranslationDisplayMode.EnglishOnly
+        ) { enabled.getValue() }
+        val promptStyle = enumList(
+            R.string.translation_prompt_style,
+            "translation_prompt_style",
+            TranslationPromptStyle.Natural
+        ) { enabled.getValue() }
+        val debounceMs = int(
+            R.string.translation_debounce_delay,
+            "translation_debounce_ms",
+            650,
+            200,
+            2000,
+            "ms",
+            50
+        ) { enabled.getValue() }
+
+        fun toClientConfig() = org.fcitx.fcitx5.android.data.translation.TranslationClient.Config(
+            baseUrl = baseUrl.getValue(),
+            apiKey = apiKey.getValue(),
+            model = model.getValue(),
+            promptStyle = promptStyle.getValue()
+        )
+    }
+
     private val providers = mutableListOf<ManagedPreferenceProvider>()
 
     fun <T : ManagedPreferenceProvider> registerProvider(
@@ -389,6 +449,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     val keyboard = Keyboard().register()
     val candidates = Candidates().register()
     val clipboard = Clipboard().register()
+    val translation = Translation().register()
     val symbols = Symbols().register()
     val advanced = Advanced().register()
 

@@ -105,6 +105,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     SettingsRoute.Clipboard
                 )
                 addDestinationPreference(
+                    R.string.bilingual_translation,
+                    R.drawable.ic_baseline_auto_awesome_24,
+                    SettingsRoute.Translation
+                )
+                addDestinationPreference(
                     R.string.emoji_and_symbols,
                     R.drawable.ic_baseline_emoji_symbols_24,
                     SettingsRoute.Symbol

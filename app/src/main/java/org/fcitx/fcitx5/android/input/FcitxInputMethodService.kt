@@ -368,11 +368,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             currentInputEditorInfo.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         ) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            if (composing.isEmpty()) inputView?.onEditorTextEdited()
             return
         }
         if (lastSelection.isEmpty()) {
             if (lastSelection.start <= 0) {
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                if (composing.isEmpty()) inputView?.onEditorTextEdited()
                 return
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -383,9 +385,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else {
             currentInputConnection.commitText("", 0)
         }
+        if (composing.isEmpty()) inputView?.onEditorTextEdited()
     }
 
     private fun handleReturnKey() {
+        inputView?.onReturnPressed()
         currentInputEditorInfo.run {
             if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL ||
                 imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_ENTER_ACTION)
@@ -439,6 +443,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 }
                 ic.finishComposingText()
             }
+            inputView?.onTextCommitted(text)
             return
         }
         // committed text should replace composing (if any), replace selected range (if any),
@@ -456,6 +461,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 setSelection(target, target)
             }
         }
+        inputView?.onTextCommitted(text)
     }
 
     private fun sendDownKeyEvent(eventTime: Long, keyEventCode: Int, metaState: Int = 0) {

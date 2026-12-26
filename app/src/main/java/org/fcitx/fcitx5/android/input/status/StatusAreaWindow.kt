@@ -30,6 +30,7 @@ import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.InputM
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.Keyboard
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.ReloadConfig
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.ThemeList
+import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type.Translation
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -54,31 +55,37 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
     private val windowManager: InputWindowManager by manager.must()
 
     private val editorInfoInspector by AppPrefs.getInstance().internal.editorInfoInspector
+    private val translationPrefs = AppPrefs.getInstance().translation
+    private var latestActions: Array<Action> = emptyArray()
 
-    private val staticEntries by lazy {
-        arrayOf(
-            StatusAreaEntry.Android(
-                context.getString(R.string.theme),
-                R.drawable.ic_baseline_palette_24,
-                ThemeList
-            ),
-            StatusAreaEntry.Android(
-                context.getString(R.string.input_method_options),
-                R.drawable.ic_baseline_language_24,
-                InputMethod
-            ),
-            StatusAreaEntry.Android(
-                context.getString(R.string.reload_config),
-                R.drawable.ic_baseline_sync_24,
-                ReloadConfig
-            ),
-            StatusAreaEntry.Android(
-                context.getString(R.string.virtual_keyboard),
-                R.drawable.ic_baseline_keyboard_24,
-                Keyboard
-            )
+    private fun buildStaticEntries(): Array<StatusAreaEntry> = arrayOf(
+        StatusAreaEntry.Android(
+            context.getString(R.string.theme),
+            R.drawable.ic_baseline_palette_24,
+            ThemeList
+        ),
+        StatusAreaEntry.Android(
+            context.getString(R.string.input_method_options),
+            R.drawable.ic_baseline_language_24,
+            InputMethod
+        ),
+        StatusAreaEntry.Android(
+            context.getString(R.string.reload_config),
+            R.drawable.ic_baseline_sync_24,
+            ReloadConfig
+        ),
+        StatusAreaEntry.Android(
+            context.getString(R.string.virtual_keyboard),
+            R.drawable.ic_baseline_keyboard_24,
+            Keyboard
+        ),
+        StatusAreaEntry.Android(
+            context.getString(R.string.bilingual_translation),
+            R.drawable.ic_baseline_auto_awesome_24,
+            Translation,
+            active = translationPrefs.enabled.getValue()
         )
-    }
+    )
 
     private fun activateAction(action: Action) {
         fcitx.launchOnReady {
@@ -152,6 +159,14 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
                         }
                         Keyboard -> AppUtil.launchMainToKeyboard(context)
                         ThemeList -> AppUtil.launchMainToThemeList(context)
+                        Translation -> {
+                            if (!translationPrefs.toClientConfig().isConfigured) {
+                                AppUtil.launchMainToTranslation(context)
+                            } else {
+                                translationPrefs.enabled.setValue(!translationPrefs.enabled.getValue())
+                                onStatusAreaUpdate(latestActions)
+                            }
+                        }
                     }
                 }
             }
@@ -173,8 +188,9 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
     }
 
     override fun onStatusAreaUpdate(actions: Array<Action>) {
+        latestActions = actions
         adapter.entries = arrayOf(
-            *staticEntries,
+            *buildStaticEntries(),
             *Array(actions.size) { StatusAreaEntry.fromAction(actions[it]) }
         )
     }

@@ -43,4 +43,10 @@ interface InputBroadcastReceiver {
 
     fun onReturnKeyDrawableUpdate(@DrawableRes resourceId: Int) {}
 
+    fun onTextCommitted(text: String) {}
+
+    fun onEditorTextEdited() {}
+
+    fun onReturnPressed() {}
+
 }

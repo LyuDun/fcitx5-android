@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.data.prefs
 
 import android.content.Context
+import android.text.InputType
 import androidx.annotation.StringRes
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -99,6 +100,46 @@ abstract class ManagedPreferenceUi<T : Preference>(
                     context.getString(R.string._not_available_)
                 }
             }
+        }
+    }
+
+    class EditTextString(
+        @StringRes
+        val title: Int,
+        key: String,
+        val defaultValue: String,
+        val maskSecret: Boolean = false,
+        @StringRes
+        val emptySummary: Int = R.string.translation_not_configured,
+        enableUiOn: (() -> Boolean)? = null
+    ) : ManagedPreferenceUi<EditTextPreference>(key, enableUiOn) {
+        override fun createUi(context: Context) = EditTextPreference(context).apply {
+            key = this@EditTextString.key
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            setDefaultValue(defaultValue)
+            setTitle(this@EditTextString.title)
+            setDialogTitle(this@EditTextString.title)
+            setOnBindEditTextListener { editText ->
+                editText.isSingleLine = true
+                editText.inputType =
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                editText.setSelection(editText.text?.length ?: 0)
+            }
+            summaryProvider = Preference.SummaryProvider<EditTextPreference> { preference ->
+                val raw = preference.text.orEmpty().trim()
+                when {
+                    raw.isEmpty() -> context.getString(emptySummary)
+                    maskSecret -> maskSecretValue(raw)
+                    else -> raw
+                }
+            }
+        }
+
+        private fun maskSecretValue(raw: String): String = when {
+            raw.length <= 4 -> "••••"
+            raw.length <= 10 -> "${raw.take(2)}••••${raw.takeLast(2)}"
+            else -> "${raw.take(4)}••••${raw.takeLast(4)}"
         }
     }
 

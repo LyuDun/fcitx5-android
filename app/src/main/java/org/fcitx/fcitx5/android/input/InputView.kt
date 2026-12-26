@@ -40,6 +40,8 @@ import org.fcitx.fcitx5.android.input.picker.emoticonPicker
 import org.fcitx.fcitx5.android.input.picker.symbolPicker
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.preedit.PreeditComponent
+import org.fcitx.fcitx5.android.input.translation.TranslationBarComponent
+import org.fcitx.fcitx5.android.input.translation.TranslationBarUi
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.unset
 import org.fcitx.fcitx5.android.utils.windowManager
@@ -104,6 +106,7 @@ class InputView(
     private val preedit = PreeditComponent()
     private val commonKeyActionListener = CommonKeyActionListener()
     private val windowManager = InputWindowManager()
+    private val translationBar = TranslationBarComponent()
     private val kawaiiBar = KawaiiBarComponent()
     private val horizontalCandidate = HorizontalCandidateComponent()
     private val keyboardWindow = KeyboardWindow()
@@ -125,6 +128,7 @@ class InputView(
         scope += preedit
         scope += commonKeyActionListener
         scope += windowManager
+        scope += translationBar
         scope += kawaiiBar
         scope += horizontalCandidate
         broadcaster.onScopeSetupFinished(scope)
@@ -233,8 +237,12 @@ class InputView(
                 centerVertically()
                 centerHorizontally()
             })
-            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
+            add(translationBar.view, lParams(matchParent, dp(TranslationBarUi.HEIGHT)) {
                 topOfParent()
+                centerHorizontally()
+            })
+            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
+                below(translationBar.view)
                 centerHorizontally()
             })
             add(leftPaddingSpace, lParams {
@@ -315,6 +323,7 @@ class InputView(
             }
         }
         preedit.ui.root.setPadding(sidePadding, 0, sidePadding, 0)
+        translationBar.view.setPadding(sidePadding, 0, sidePadding, 0)
         kawaiiBar.view.setPadding(sidePadding, 0, sidePadding, 0)
     }
 
@@ -377,6 +386,18 @@ class InputView(
         broadcaster.onSelectionUpdate(start, end)
     }
 
+    fun onTextCommitted(text: String) {
+        broadcaster.onTextCommitted(text)
+    }
+
+    fun onEditorTextEdited() {
+        broadcaster.onEditorTextEdited()
+    }
+
+    fun onReturnPressed() {
+        broadcaster.onReturnPressed()
+    }
+
     @RequiresApi(Build.VERSION_CODES.R)
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean {
         return kawaiiBar.handleInlineSuggestions(response)
@@ -385,6 +406,7 @@ class InputView(
     override fun onDetachedFromWindow() {
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
+        translationBar.dispose()
         // clear DynamicScope, implies that InputView should not be attached again after detached.
         scope.clear()
         super.onDetachedFromWindow()
