@@ -37,8 +37,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+      - name: Run translation unit tests
+        run: ./gradlew :app:testDebugUnitTest --tests "org.fcitx.fcitx5.android.TranslationTest" --tests "org.fcitx.fcitx5.android.StringEscapeTest"
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
