@@ -95,7 +95,7 @@ class VoiceBarUi(
 
     val confirmButton = ToolButton(ctx, R.drawable.ic_baseline_check_24, theme).apply {
         contentDescription = ctx.getString(R.string.voice_bar_done)
-        image.imageTintList = ColorStateList.valueOf(theme.genericActiveBackgroundColor)
+        setIconTint(theme.genericActiveBackgroundColor)
     }
 
     override val root = constraintLayout {
